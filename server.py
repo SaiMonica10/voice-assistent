@@ -1,162 +1,115 @@
-import sys
-import signal
+"""
+server.py — starts JARVIS: the web UI (http://HOST:PORT), the microphone
+loop, and background services.
+
+Run:  python server.py
+
+The web UI connects over a WebSocket at /ws. It receives every event from the
+event bus and can send {"type": "user_text", "text": "..."} to talk to JARVIS.
+A phone app or any other client can use the same protocol.
+"""
+
 import asyncio
-import threading
 import json
-import os
+import secrets
+import threading
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse
-import uvicorn
+from pathlib import Path
 
 import config
+
 config.validate_config()
 
-from voice.listener import calibrate, listen
-from voice.speaker import speak
+import uvicorn  # noqa: E402
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
 
-from brain.groq_agent import GroqAgent as AgentClass
+from core.assistant import Assistant  # noqa: E402
+from core.events import bus  # noqa: E402
+from services import reminders  # noqa: E402
 
-# Ensure frontend directory exists
-os.makedirs("frontend", exist_ok=True)
+FRONTEND = Path(__file__).parent / "frontend"
+assistant: Assistant | None = None
 
-ui_event_queue = asyncio.Queue()
-active_connections = []
-chat_history = []
 
-def emit_event(loop: asyncio.AbstractEventLoop, event_type: str, data: dict = None):
-    if data is None:
-        data = {}
-    event = {"type": event_type, **data}
-    
-    # Store messages in history
-    if event_type == "message":
-        chat_history.append(event)
-        if len(chat_history) > 50:
-            chat_history.pop(0)
-            
-    loop.call_soon_threadsafe(ui_event_queue.put_nowait, event)
+def _start_assistant():
+    assistant.greet()
+    if config.VOICE_INPUT:
+        from voice import loop as voice_loop
+        try:
+            voice_loop.run(assistant)
+        except Exception as e:
+            print(f"⚠️  Voice input unavailable ({e}). Use the web UI to type instead.")
 
-async def broadcast_events():
-    while True:
-        event = await ui_event_queue.get()
-        message = json.dumps(event)
-        for connection in active_connections.copy():
-            try:
-                await connection.send_text(message)
-            except Exception:
-                active_connections.remove(connection)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    asyncio.create_task(broadcast_events())
+    global assistant
     loop = asyncio.get_running_loop()
-    threading.Thread(target=jarvis_loop, args=(loop,), daemon=True).start()
+    queue: asyncio.Queue = asyncio.Queue()
+    unsubscribe = bus.subscribe(lambda event: loop.call_soon_threadsafe(queue.put_nowait, event))
+    broadcaster = asyncio.create_task(_broadcast(queue))
+
+    assistant = Assistant()
+    threading.Thread(target=_start_assistant, name="assistant", daemon=True).start()
+    threading.Thread(target=reminders.run, args=(assistant,), name="reminders", daemon=True).start()
+
     yield
-    # Shutdown
-    pass
+    unsubscribe()
+    broadcaster.cancel()
+
 
 app = FastAPI(lifespan=lifespan)
+clients: set[WebSocket] = set()
+
+
+async def _broadcast(queue: asyncio.Queue):
+    while True:
+        message = json.dumps(await queue.get())
+        for ws in list(clients):
+            try:
+                await ws.send_text(message)
+            except Exception:
+                clients.discard(ws)
+
+
+def _authorized(token: str | None) -> bool:
+    return not config.ACCESS_TOKEN or secrets.compare_digest(token or "", config.ACCESS_TOKEN)
+
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
-    await websocket.accept()
-    active_connections.append(websocket)
-    
-    # Send history to the new client
-    for msg in chat_history:
-        await websocket.send_text(json.dumps(msg))
-        
+async def websocket_endpoint(ws: WebSocket):
+    if not _authorized(ws.query_params.get("token")):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    for event in bus.snapshot():
+        await ws.send_text(json.dumps(event))
+    clients.add(ws)
     try:
         while True:
-            await websocket.receive_text()
+            try:
+                data = json.loads(await ws.receive_text())
+            except json.JSONDecodeError:
+                continue
+            if data.get("type") == "user_text" and assistant is not None:
+                # handle() blocks (LLM + speech), so run it off the event loop
+                await asyncio.to_thread(assistant.handle, str(data.get("text", ""))[:2000])
     except WebSocketDisconnect:
-        active_connections.remove(websocket)
+        pass
+    finally:
+        clients.discard(ws)
 
-app.mount("/static", StaticFiles(directory="frontend"), name="static")
+
+app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
 
 @app.get("/")
-def get_root():
-    with open("frontend/index.html", "r") as f:
-        return HTMLResponse(f.read())
+def index():
+    return FileResponse(FRONTEND / "index.html")
 
-# --- JARVIS Loop Logic ---
-
-EXIT_COMMANDS = {"goodbye jarvis", "bye jarvis", "quit", "exit", "shutdown jarvis", "stop"}
-CLEAR_COMMANDS = {"clear memory", "forget everything", "fresh start", "reset"}
-
-def should_exit(text: str) -> bool:
-    t = text.lower().strip()
-    if t in EXIT_COMMANDS:
-        return True
-    words = t.split()
-    if words and words[0] in {"goodbye", "bye", "exit", "quit"} and len(words) <= 3:
-        return True
-    return False
-
-def should_clear(text: str) -> bool:
-    return any(cmd in text.lower() for cmd in CLEAR_COMMANDS)
-
-def jarvis_loop(loop):
-    print("🔧 Initializing JARVIS brain...")
-    emit_event(loop, "status", {"status": "initializing"})
-    agent = AgentClass()
-    calibrate()
-    
-    greeting = f"Good to see you, {config.USER_NICKNAME}. All systems are online. How can I assist you today?"
-    emit_event(loop, "status", {"status": "speaking"})
-    emit_event(loop, "message", {"role": "jarvis", "text": greeting})
-    speak(greeting)
-
-    consecutive_fails = 0
-    MAX_CONSECUTIVE_FAILS = 3
-
-    while True:
-        emit_event(loop, "status", {"status": "listening"})
-        user_input = listen()
-
-        if user_input is None:
-            consecutive_fails += 1
-            if consecutive_fails >= MAX_CONSECUTIVE_FAILS:
-                err_msg = "I didn't catch that. I'm still here whenever you're ready."
-                emit_event(loop, "status", {"status": "speaking"})
-                emit_event(loop, "message", {"role": "jarvis", "text": err_msg})
-                speak(err_msg)
-                consecutive_fails = 0
-            continue
-
-        consecutive_fails = 0
-        user_text = user_input.strip()
-
-        if not user_text:
-            continue
-
-        emit_event(loop, "message", {"role": "user", "text": user_text})
-
-        if should_exit(user_text):
-            bye_msg = f"Goodbye, {config.USER_NICKNAME}. It was a pleasure serving you."
-            emit_event(loop, "status", {"status": "speaking"})
-            emit_event(loop, "message", {"role": "jarvis", "text": bye_msg})
-            speak(bye_msg)
-            emit_event(loop, "status", {"status": "idle"})
-            break
-
-        if should_clear(user_text):
-            agent.reset_memory()
-            emit_event(loop, "status", {"status": "speaking"})
-            emit_event(loop, "message", {"role": "jarvis", "text": "Memory cleared. Starting fresh."})
-            speak("Memory cleared. Starting fresh.")
-            continue
-
-        emit_event(loop, "status", {"status": "thinking"})
-        print(f"\n🧠 Thinking...")
-        response = agent.think_and_respond(user_text)
-
-        emit_event(loop, "status", {"status": "speaking"})
-        emit_event(loop, "message", {"role": "jarvis", "text": response})
-        speak(response)
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
+    print(f"🌐 JARVIS UI: http://{'localhost' if config.HOST == '127.0.0.1' else config.HOST}:{config.PORT}")
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")

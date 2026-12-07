@@ -4,11 +4,16 @@ SpeechRecognition>=3.10.0     # STT (speech-to-text)
 pyaudio>=0.2.14               # Microphone access (required by SpeechRecognition)
 
 # ─── Brain Layer ──────────────────────────────────────
-groq>=0.4.0                   # Groq LLM API client
+openai>=1.40.0                # OpenAI-compatible client, pointed at OpenRouter
 
 # ─── Tools Layer ──────────────────────────────────────
-duckduckgo-search>=6.2.0      # Web search (no API key needed!)
+ddgs>=9.13.0                   # Web search (no API key needed!)
 requests>=2.31.0              # HTTP calls (news, weather)
+
+# ─── Calendar Integration ──────────────────────────────
+google-api-python-client>=2.100.0
+google-auth-httplib2>=0.2.0
+google-auth-oauthlib>=1.2.0
 
 # ─── Utilities ────────────────────────────────────────
 python-dotenv>=1.0.0          # .env loading

@@ -1,77 +1,63 @@
-"""
-tools/search.py — Web Search Tool for JARVIS
+"""tools/search.py — web and news search via DuckDuckGo (free, no API key)."""
 
-Uses DuckDuckGo search — completely FREE, no API key needed.
+from typing import Annotated
 
-Learning note:
-This is a "tool" that the LLM (Gemini) can call. When you ask JARVIS
-"search for the latest Python tutorials", Gemini detects the intent,
-calls this function, and returns formatted results back to the user.
-
-This pattern is called "Function Calling" or "Tool Use" — one of the
-most important concepts in modern LLM application development.
-"""
-
-from ddgs import DDGS
+from core.tools import tool
 
 
-def web_search(query: str, max_results: int = 3) -> str:
-    """
-    Search the web using DuckDuckGo and return formatted results.
-
-    Args:
-        query: The search query string.
-        max_results: Number of results to return (default: 3).
-
-    Returns:
-        A formatted string with search results, or an error message.
-    """
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=max_results))
-
-        if not results:
-            return f"No results found for '{query}'."
-
-        # Format results nicely for the LLM to parse and summarize
-        formatted = f"Web search results for '{query}':\n\n"
-        for i, result in enumerate(results, 1):
-            formatted += f"{i}. **{result.get('title', 'No title')}**\n"
-            formatted += f"   {result.get('body', 'No description')}\n"
-            formatted += f"   🔗 {result.get('href', 'No URL')}\n\n"
-
-        return formatted
-
-    except Exception as e:
-        return f"Search failed: {str(e)}. Please check your internet connection."
+def _ddg(kind: str, query: str, max_results: int, **options) -> list[dict]:
+    """DuckDuckGo is free but flaky: retry once, and treat "no results" as an empty list."""
+    from ddgs import DDGS
+    for attempt in range(2):
+        try:
+            with DDGS() as ddgs:
+                return list(getattr(ddgs, kind)(query, max_results=max_results, **options))
+        except Exception as e:
+            if "no results" in str(e).lower():
+                if attempt == 0:
+                    continue
+                return []
+            if attempt == 1:
+                raise
+    return []
 
 
-def search_news(query: str, max_results: int = 5) -> str:
-    """
-    Search for news articles using DuckDuckGo News.
+def text_search(query: str, max_results: int = 3) -> list[dict]:
+    """Raw web results: [{title, body, href}]. Raises on network errors."""
+    return _ddg("text", query, max_results)
 
-    Args:
-        query: News topic to search for.
-        max_results: Number of articles to return.
 
-    Returns:
-        Formatted news results string.
-    """
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.news(query, max_results=max_results))
+def news_search(query: str, max_results: int = 5, timelimit: str | None = None) -> list[dict]:
+    """Raw news results: [{title, body, source, url, date}]. timelimit: 'd', 'w' or 'm'."""
+    return _ddg("news", query, max_results, **({"timelimit": timelimit} if timelimit else {}))
 
-        if not results:
-            return f"No news found for '{query}'."
 
-        formatted = f"Latest news about '{query}':\n\n"
-        for i, article in enumerate(results, 1):
-            formatted += f"{i}. **{article.get('title', 'No title')}**\n"
-            formatted += f"   {article.get('body', 'No description')}\n"
-            formatted += f"   Source: {article.get('source', 'Unknown')} | "
-            formatted += f"🔗 {article.get('url', 'No URL')}\n\n"
+def format_results(results: list[dict], heading: str) -> str:
+    lines = [heading]
+    for i, r in enumerate(results, 1):
+        source = r.get("source") or r.get("href") or r.get("url") or ""
+        body = f" — {r['body']}" if r.get("body") else ""
+        lines.append(f"{i}. {r.get('title', 'No title')}{body} ({source})")
+    return "\n".join(lines)
 
-        return formatted
 
-    except Exception as e:
-        return f"News search failed: {str(e)}"
+@tool("Search the web for facts, how-tos, or anything that needs up-to-date or specific information.")
+def web_search(
+    query: Annotated[str, "The search query."],
+    max_results: Annotated[int, "Number of results, 1-5."] = 3,
+) -> str:
+    results = text_search(query, max(1, min(max_results, 5)))
+    if not results:
+        return f"No results found for '{query}'."
+    return format_results(results, f"Web results for '{query}':")
+
+
+@tool("Search recent news articles about a specific topic, person, or event.")
+def search_news(
+    query: Annotated[str, "News topic to search for."],
+    max_results: Annotated[int, "Number of articles, 1-10."] = 5,
+) -> str:
+    results = news_search(query, max(1, min(max_results, 10)))
+    if not results:
+        return f"No news found for '{query}'."
+    return format_results(results, f"Latest news about '{query}':")

@@ -137,6 +137,11 @@ celerybeat.pid
 # Environments
 .env
 .envrc
+
+# Google Calendar OAuth (JARVIS)
+credentials.json
+token.json
+
 .venv
 env/
 venv/
