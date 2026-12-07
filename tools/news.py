@@ -1,85 +1,56 @@
 """
-tools/news.py — Live News Headlines for JARVIS
-
-Uses NewsAPI.org (free tier: 100 requests/day).
-Get your free key at: https://newsapi.org
-
-Fallback: If no API key, uses DuckDuckGo News (always free).
-
-Learning note:
-This shows how to build resilient tools — always have a fallback
-when third-party APIs are unavailable or rate-limited.
+tools/news.py — top headlines from Google News RSS (free, no API key),
+with DuckDuckGo News as the fallback.
 """
 
+import xml.etree.ElementTree as ET
+from typing import Annotated, Literal
+
 import requests
+
 import config
-from tools.search import search_news as ddg_news   # DuckDuckGo fallback
+from core.tools import tool
+from tools.search import format_results, news_search
+
+Category = Literal["general", "world", "nation", "business", "technology",
+                   "entertainment", "sports", "science", "health"]
 
 
-NEWSAPI_URL = "https://newsapi.org/v2/top-headlines"
+def _google_news(category: str, country: str, max_articles: int) -> list[dict]:
+    cc = country.upper()
+    section = "" if category == "general" else f"/headlines/section/topic/{category.upper()}"
+    url = f"https://news.google.com/rss{section}?hl=en-{cc}&gl={cc}&ceid={cc}:en"
+    response = requests.get(url, timeout=5)
+    response.raise_for_status()
+
+    articles = []
+    for item in ET.fromstring(response.content).findall("./channel/item")[:max_articles]:
+        source = item.findtext("source") or ""
+        title = item.findtext("title") or ""
+        if source and title.endswith(f" - {source}"):
+            title = title[: -len(source) - 3]
+        articles.append({"title": title, "body": "", "source": source, "url": item.findtext("link") or ""})
+    return articles
 
 
-def get_top_headlines(
-    category: str = "general",
-    country: str = "in",
-    max_articles: int = 5,
-) -> str:
-    """
-    Fetch top news headlines.
-    Uses NewsAPI if key is available, falls back to DuckDuckGo (always free).
-    """
-
-    # For Indian news, NewsAPI free tier often returns 0 results due to plan restrictions.
-    # DuckDuckGo News is always free, real-time, and works globally — use it first.
-    if not config.NEWS_API_KEY or country == "in":
-        query = f"top {category} news India today" if country == "in" else f"top {category} news today"
-        return ddg_news(query, max_results=max_articles)
-
+def fetch_headlines(category: str = "general", country: str = config.NEWS_COUNTRY, max_articles: int = 5) -> list[dict]:
+    """Headlines as [{title, body, source, url}]."""
     try:
-        response = requests.get(
-            NEWSAPI_URL,
-            params={
-                "apiKey":   config.NEWS_API_KEY,
-                "category": category,
-                "country":  country,
-                "pageSize": max_articles,
-            },
-            timeout=5,
-        )
+        if articles := _google_news(category, country, max_articles):
+            return articles
+    except (requests.RequestException, ET.ParseError) as e:
+        print(f"⚠️  Google News unavailable ({e}); using DuckDuckGo")
+    topic = "" if category == "general" else f"{category} "
+    return news_search(f"latest {topic}news {country.upper()}", max_results=max_articles, timelimit="d")
 
-        if response.status_code in (401, 426):
-            return ddg_news(f"top {category} news today", max_results=max_articles)
 
-        response.raise_for_status()
-        data = response.json()
-        articles = data.get("articles", [])
-
-        # If API returns nothing (common on free tier), fall back
-        if not articles:
-            return ddg_news(f"top {category} news today", max_results=max_articles)
-
-        category_emoji = {
-            "general": "🌍", "business": "💼", "technology": "💻",
-            "sports": "⚽", "entertainment": "🎬", "health": "🏥", "science": "🔬",
-        }
-        emoji = category_emoji.get(category, "📰")
-
-        formatted = f"{emoji} Top {category.capitalize()} Headlines:\n\n"
-        for i, article in enumerate(articles, 1):
-            title       = article.get("title", "No title")
-            source      = article.get("source", {}).get("name", "Unknown")
-            description = article.get("description", "") or ""
-            url         = article.get("url", "")
-
-            if len(description) > 120:
-                description = description[:117] + "..."
-
-            formatted += f"{i}. **{title}**\n"
-            if description:
-                formatted += f"   {description}\n"
-            formatted += f"   Source: {source} | 🔗 {url}\n\n"
-
-        return formatted
-
-    except Exception as e:
-        return ddg_news(f"top {category} news today", max_results=max_articles)
+@tool("Get the latest top news headlines, optionally for a category or country.")
+def get_top_headlines(
+    category: Annotated[Category, "News category."] = "general",
+    country: Annotated[str, f"Two-letter country code. Default '{config.NEWS_COUNTRY}'."] = config.NEWS_COUNTRY,
+    max_articles: Annotated[int, "Number of headlines, 1-10."] = 5,
+) -> str:
+    articles = fetch_headlines(category, country.lower().strip()[:2], max(1, min(max_articles, 10)))
+    if not articles:
+        return "No headlines found right now."
+    return format_results(articles, f"Top {category} headlines:")
