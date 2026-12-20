@@ -5,10 +5,16 @@ Add new settings here (read from the environment with a sensible default)
 rather than hard-coding values in other modules.
 """
 
+import logging
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv()
+log = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -66,7 +72,9 @@ ACCESS_TOKEN = os.getenv("ACCESS_TOKEN", "")
 DEFAULT_CITY    = os.getenv("DEFAULT_CITY", "Hyderabad")
 DEFAULT_COUNTRY = os.getenv("DEFAULT_COUNTRY", "India")
 TIMEZONE        = os.getenv("TIMEZONE", "Asia/Kolkata")   # zoneinfo key
-BRIEFING_ON_STARTUP = _bool("BRIEFING_ON_STARTUP", True)
+BRIEFING_ON_STARTUP = _bool("BRIEFING_ON_STARTUP", False)   # true = read a briefing after the greeting
+# What the startup briefing says, in order: any of weather, news, agenda
+BRIEFING_STARTUP_SECTIONS = _list("BRIEFING_STARTUP_SECTIONS") or ["news"]
 
 # ─── Google Calendar ──────────────────────────────────────────────────────────
 GOOGLE_CALENDAR_ID      = os.getenv("GOOGLE_CALENDAR_ID", "primary")
@@ -75,6 +83,12 @@ GOOGLE_TOKEN_PATH       = os.getenv("GOOGLE_TOKEN_PATH", "token.json")
 
 REMINDER_LOOKAHEAD_MINUTES     = int(os.getenv("REMINDER_LOOKAHEAD_MINUTES", "15"))
 REMINDER_POLL_INTERVAL_SECONDS = int(os.getenv("REMINDER_POLL_INTERVAL_SECONDS", "60"))
+
+# ─── Storage & logging ────────────────────────────────────────────────────────
+# Conversation history and announced reminders survive restarts in this SQLite file
+DB_PATH   = os.getenv("DB_PATH", str(BASE_DIR / "data" / "jarvis.db"))
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")                            # DEBUG for more detail
+LOG_FILE  = os.getenv("LOG_FILE", str(BASE_DIR / "logs" / "jarvis.log"))  # empty = console only
 
 
 # ─── Validation ───────────────────────────────────────────────────────────────
@@ -105,12 +119,9 @@ def validate_config():
             "Each question uses 1-3 requests."
         )
 
-    if warnings:
-        print("\n⚠️  JARVIS CONFIG WARNINGS:")
-        for w in warnings:
-            print(f"   • {w}")
+    for w in warnings:
+        log.warning(f"⚠️  Config: {w}")
+    for e in errors:
+        log.error(f"❌ Config error: {e}")
     if errors:
-        print("\n❌ JARVIS CONFIG ERRORS:")
-        for e in errors:
-            print(f"   • {e}")
         raise SystemExit(1)

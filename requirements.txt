@@ -1,25 +1,28 @@
+# Exact versions, tested together. To upgrade: change a version here,
+# run `pip install -r requirements.txt` and `python -m pytest`, then commit.
+
 # ─── Voice Layer ──────────────────────────────────────
-elevenlabs>=1.7.0              # TTS (text-to-speech)
-SpeechRecognition>=3.10.0     # STT (speech-to-text)
-pyaudio>=0.2.14               # Microphone access (required by SpeechRecognition)
+elevenlabs==2.37.0             # TTS (text-to-speech)
+SpeechRecognition==3.16.0     # STT (speech-to-text)
+pyaudio==0.2.14               # Microphone access (required by SpeechRecognition)
 
 # ─── Brain Layer ──────────────────────────────────────
-openai>=1.40.0                # OpenAI-compatible client, pointed at OpenRouter
+openai==3.65.0                # OpenAI-compatible client, pointed at OpenRouter
 
 # ─── Tools Layer ──────────────────────────────────────
-ddgs>=9.13.0                   # Web search (no API key needed!)
-requests>=2.31.0              # HTTP calls (news, weather)
+ddgs==9.13.0                  # Web search (no API key needed!)
+requests==2.32.5              # HTTP calls (news, weather)
 
 # ─── Calendar Integration ──────────────────────────────
-google-api-python-client>=2.100.0
-google-auth-httplib2>=0.2.0
-google-auth-oauthlib>=1.2.0
+google-api-python-client==2.194.0
+google-auth-httplib2==0.3.1
+google-auth-oauthlib==1.4.0
 
 # ─── Utilities ────────────────────────────────────────
-python-dotenv>=1.0.0          # .env loading
-pygame>=2.5.0                 # Audio playback
+python-dotenv==1.2.2          # .env loading
+pygame==2.6.1                 # Audio playback
 
 # ─── Web & UI Layer ───────────────────────────────────
-fastapi>=0.100.0              # Web server
-uvicorn>=0.23.0               # ASGI server
-websockets>=11.0.0            # Real-time communication
+fastapi==0.136.1              # Web server
+uvicorn==0.46.0               # ASGI server
+websockets==16.0              # Real-time communication

@@ -7,11 +7,14 @@ handle(text). Background services (reminders) call say(text). One lock keeps
 turns and announcements from talking over each other.
 """
 
+import logging
 import threading
 
 import config
 from core.agent import Agent
 from core.events import bus
+
+log = logging.getLogger(__name__)
 
 EXIT_COMMANDS = {"goodbye jarvis", "bye jarvis", "quit", "exit", "shutdown jarvis", "stop"}
 CLEAR_COMMANDS = {"clear memory", "forget everything", "fresh start", "reset"}
@@ -43,7 +46,7 @@ class Assistant:
 
         with self._lock:
             bus.publish("message", role="user", text=text)
-            print(f"👤 You: {text}")
+            log.info(f"👤 You: {text}")
 
             if is_exit(text):
                 self.say(f"Goodbye, {config.USER_NICKNAME}. It was a pleasure serving you.")
@@ -64,7 +67,7 @@ class Assistant:
         with self._lock:
             bus.publish("status", status="speaking")
             bus.publish("message", role="jarvis", text=text)
-            print(f"🤖 {config.JARVIS_NAME}: {text}")
+            log.info(f"🤖 {config.JARVIS_NAME}: {text}")
             if self.voice_output:
                 from voice import speaker   # imported lazily: text-only mode needs no audio libs
                 speaker.speak(text)
@@ -75,9 +78,9 @@ class Assistant:
         if config.BRIEFING_ON_STARTUP:
             from tools.briefing import daily_briefing
             try:
-                briefing = daily_briefing()
+                briefing = daily_briefing(config.BRIEFING_STARTUP_SECTIONS)
             except Exception as e:
-                print(f"⚠️  Briefing failed: {e}")
+                log.warning(f"⚠️  Briefing failed: {e}", exc_info=True)
                 briefing = ""
             if briefing:
                 self.say(briefing)

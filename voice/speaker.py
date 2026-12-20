@@ -1,9 +1,14 @@
 """voice/speaker.py — text-to-speech with ElevenLabs, played on this computer."""
 
 import io
+import logging
+import os
 import threading
 
 import config
+
+log = logging.getLogger(__name__)
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no "Hello from the pygame community" banner
 
 _client = None
 _lock = threading.Lock()   # one voice at a time (pygame has a single music channel)
@@ -38,4 +43,4 @@ def speak(text: str):
             while pygame.mixer.music.get_busy():
                 pygame.time.wait(50)
         except Exception as e:
-            print(f"⚠️  TTS error: {e}")
+            log.warning(f"⚠️  TTS error: {e}", exc_info=True)

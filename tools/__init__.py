@@ -7,7 +7,10 @@ A module that fails to import is skipped with a warning; JARVIS keeps running.
 """
 
 import importlib
+import logging
 import pkgutil
+
+log = logging.getLogger(__name__)
 
 _loaded = False
 
@@ -22,5 +25,5 @@ def load_all():
         try:
             importlib.import_module(f"{__name__}.{module.name}")
         except Exception as e:
-            print(f"⚠️  Skipped tools/{module.name}.py: {e}")
+            log.warning(f"⚠️  Skipped tools/{module.name}.py: {e}", exc_info=True)
     _loaded = True

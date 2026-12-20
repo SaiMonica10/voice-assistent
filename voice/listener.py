@@ -1,8 +1,12 @@
 """voice/listener.py — speech-to-text from this computer's microphone (Google's free STT)."""
 
+import logging
+
 import speech_recognition as sr
 
 import config
+
+log = logging.getLogger(__name__)
 
 _recognizer = sr.Recognizer()
 _mic: sr.Microphone | None = None
@@ -11,12 +15,12 @@ _mic: sr.Microphone | None = None
 def calibrate():
     """Open the microphone and adapt to background noise. Call once before listen()."""
     global _mic
-    print("🎙️  Calibrating microphone...")
+    log.info("🎙️  Calibrating microphone...")
     _mic = sr.Microphone()
     with _mic as source:
         _recognizer.adjust_for_ambient_noise(source, duration=config.AMBIENT_DURATION)
     _recognizer.pause_threshold = config.PAUSE_THRESHOLD
-    print("✅ Microphone ready.")
+    log.info("✅ Microphone ready.")
 
 
 def listen() -> str | None:
@@ -32,5 +36,5 @@ def listen() -> str | None:
     except (sr.WaitTimeoutError, sr.UnknownValueError):
         return None   # silence, or speech that couldn't be understood
     except sr.RequestError as e:
-        print(f"❌ Speech recognition service error: {e}")
+        log.error(f"❌ Speech recognition service error: {e}")
         return None

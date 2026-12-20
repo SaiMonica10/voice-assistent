@@ -3,6 +3,7 @@ tools/news.py — top headlines from Google News RSS (free, no API key),
 with DuckDuckGo News as the fallback.
 """
 
+import logging
 import xml.etree.ElementTree as ET
 from typing import Annotated, Literal
 
@@ -11,6 +12,8 @@ import requests
 import config
 from core.tools import tool
 from tools.search import format_results, news_search
+
+log = logging.getLogger(__name__)
 
 Category = Literal["general", "world", "nation", "business", "technology",
                    "entertainment", "sports", "science", "health"]
@@ -39,7 +42,7 @@ def fetch_headlines(category: str = "general", country: str = config.NEWS_COUNTR
         if articles := _google_news(category, country, max_articles):
             return articles
     except (requests.RequestException, ET.ParseError) as e:
-        print(f"⚠️  Google News unavailable ({e}); using DuckDuckGo")
+        log.warning(f"⚠️  Google News unavailable ({e}); using DuckDuckGo")
     topic = "" if category == "general" else f"{category} "
     return news_search(f"latest {topic}news {country.upper()}", max_results=max_articles, timelimit="d")
 

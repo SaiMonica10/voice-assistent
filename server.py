@@ -11,13 +11,16 @@ A phone app or any other client can use the same protocol.
 
 import asyncio
 import json
+import logging
 import secrets
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import config
+from core import log as logging_setup
 
+logging_setup.setup()
 config.validate_config()
 
 import uvicorn  # noqa: E402
@@ -29,8 +32,11 @@ from core.assistant import Assistant  # noqa: E402
 from core.events import bus  # noqa: E402
 from services import reminders  # noqa: E402
 
+log = logging.getLogger(__name__)
+
 FRONTEND = Path(__file__).parent / "frontend"
 assistant: Assistant | None = None
+threads: dict[str, threading.Thread] = {}
 
 
 def _start_assistant():
@@ -40,7 +46,7 @@ def _start_assistant():
         try:
             voice_loop.run(assistant)
         except Exception as e:
-            print(f"⚠️  Voice input unavailable ({e}). Use the web UI to type instead.")
+            log.warning(f"⚠️  Voice input unavailable ({e}). Use the web UI to type instead.", exc_info=True)
 
 
 @asynccontextmanager
@@ -52,8 +58,10 @@ async def lifespan(app: FastAPI):
     broadcaster = asyncio.create_task(_broadcast(queue))
 
     assistant = Assistant()
-    threading.Thread(target=_start_assistant, name="assistant", daemon=True).start()
-    threading.Thread(target=reminders.run, args=(assistant,), name="reminders", daemon=True).start()
+    threads["assistant"] = threading.Thread(target=_start_assistant, name="assistant", daemon=True)
+    threads["reminders"] = threading.Thread(target=reminders.run, args=(assistant,), name="reminders", daemon=True)
+    for thread in threads.values():
+        thread.start()
 
     yield
     unsubscribe()
@@ -110,6 +118,16 @@ def index():
     return FileResponse(FRONTEND / "index.html")
 
 
+@app.get("/health")
+def health():
+    """For monitoring: 200 while the server runs. Reveals nothing private."""
+    return {
+        "status": "ok",
+        "assistant_ready": assistant is not None,
+        "background": {name: t.is_alive() for name, t in threads.items()},
+    }
+
+
 if __name__ == "__main__":
-    print(f"🌐 JARVIS UI: http://{'localhost' if config.HOST == '127.0.0.1' else config.HOST}:{config.PORT}")
+    log.info(f"🌐 JARVIS UI: http://{'localhost' if config.HOST == '127.0.0.1' else config.HOST}:{config.PORT}")
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")

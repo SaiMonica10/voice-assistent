@@ -3,8 +3,11 @@ tools/briefing.py — daily briefing: weather + top news + today's agenda.
 
 Spoken at startup without using the LLM (saves free-tier requests), and also
 available as a tool. Sources are fetched in parallel; a failing one is skipped.
+The startup briefing includes only the sections in BRIEFING_STARTUP_SECTIONS
+(default: news); asking JARVIS for a briefing gives all of them.
 """
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -14,6 +17,8 @@ from core.tools import tool
 from integrations import google_calendar
 from tools.news import fetch_headlines
 from tools.weather import fetch_weather
+
+log = logging.getLogger(__name__)
 
 
 def _weather() -> str:
@@ -38,9 +43,15 @@ def _agenda() -> str:
     return "On your agenda today: " + ", ".join(ev["summary"] for ev in events) + "."
 
 
-def daily_briefing() -> str:
-    """Plain spoken sentences; empty string if every source failed."""
-    sources = (_weather, _news, _agenda)
+SECTIONS = {"weather": _weather, "news": _news, "agenda": _agenda}
+
+
+def daily_briefing(sections: list[str] | None = None) -> str:
+    """Plain spoken sentences; empty string if every source failed.
+    sections: names from SECTIONS, in the order to speak them (default: all)."""
+    sources = [SECTIONS[name] for name in (sections or SECTIONS) if name in SECTIONS]
+    if not sources:
+        return ""
     with ThreadPoolExecutor(max_workers=len(sources)) as pool:
         futures = [pool.submit(fn) for fn in sources]
     parts = []
@@ -49,7 +60,7 @@ def daily_briefing() -> str:
             if text := future.result():
                 parts.append(text)
         except Exception as e:
-            print(f"⚠️  Briefing: {fn.__name__.strip('_')} unavailable ({e})")
+            log.warning(f"⚠️  Briefing: {fn.__name__.strip('_')} unavailable ({e})", exc_info=True)
     return " ".join(parts)
 
 

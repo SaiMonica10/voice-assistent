@@ -12,6 +12,7 @@ Robustness for free-tier models:
   • every failure becomes an LLMError whose .user_message is safe to speak
 """
 
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +21,8 @@ from zoneinfo import ZoneInfo
 import openai
 
 import config
+
+log = logging.getLogger(__name__)
 
 # A rate-limit wait longer than this isn't worth it in a voice conversation
 _MAX_RATE_LIMIT_WAIT_SECONDS = 8
@@ -107,7 +110,7 @@ class LLMClient:
                 if not retryable or attempt >= config.LLM_MAX_RETRIES or wait > _MAX_RATE_LIMIT_WAIT_SECONDS:
                     raise error from e
                 attempt += 1
-                print(f"  ⏳ LLM {type(error).__name__}: retry {attempt}/{config.LLM_MAX_RETRIES} in {wait:.0f}s")
+                log.info(f"  ⏳ LLM {type(error).__name__}: retry {attempt}/{config.LLM_MAX_RETRIES} in {wait:.0f}s")
                 time.sleep(wait)
 
     @staticmethod

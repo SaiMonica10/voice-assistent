@@ -24,6 +24,7 @@ caught and reported to the LLM instead of crashing the conversation.
 
 import inspect
 import json
+import logging
 import types
 import typing
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -31,6 +32,8 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Callable, Literal, get_args, get_origin
 
 import config
+
+log = logging.getLogger(__name__)
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
@@ -76,7 +79,7 @@ def _is_enabled(t: Tool) -> bool:
     try:
         return bool(t.enabled())
     except Exception as e:
-        print(f"⚠️  Tool '{t.name}' availability check failed: {e}")
+        log.warning(f"⚠️  Tool '{t.name}' availability check failed: {e}", exc_info=True)
         return False
 
 
@@ -114,11 +117,11 @@ def execute(name: str, raw_args: str | dict | None) -> str:
     except ValueError as e:
         return f"Bad arguments for '{name}': {e}"
 
-    print(f"  🔧 {name}({kwargs})")
+    log.info(f"  🔧 {name}({kwargs})")
     try:
         result = spec.func(**kwargs)
     except Exception as e:
-        print(f"  ❌ {name} failed: {e}")
+        log.error(f"  ❌ {name} failed: {e}", exc_info=True)
         return f"Tool '{name}' failed: {e}"
 
     text = "" if result is None else str(result)
