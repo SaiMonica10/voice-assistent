@@ -10,9 +10,12 @@ Event shapes:
     {"type": "message", "role": "user" | "jarvis", "text": "..."}
 """
 
+import logging
 import threading
 from collections import deque
 from typing import Callable
+
+log = logging.getLogger(__name__)
 
 Event = dict
 Subscriber = Callable[[Event], None]
@@ -48,7 +51,7 @@ class EventBus:
             try:
                 fn(event)
             except Exception as e:
-                print(f"⚠️  Event subscriber failed: {e}")
+                log.warning(f"⚠️  Event subscriber failed: {e}", exc_info=True)
 
     def snapshot(self) -> list[Event]:
         """Recent messages plus the current status, for a client that just connected."""

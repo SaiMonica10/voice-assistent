@@ -1,8 +1,12 @@
 """voice/loop.py — the microphone channel: listen → assistant.handle → repeat."""
 
+import logging
+
 from core.assistant import Assistant
 from core.events import bus
 from voice import listener
+
+log = logging.getLogger(__name__)
 
 MAX_SILENT_ATTEMPTS = 3
 
@@ -18,7 +22,7 @@ def run(assistant: Assistant):
         if not text:
             misses += 1
             if misses >= MAX_SILENT_ATTEMPTS:
-                print("👂 Still listening...")
+                log.info("👂 Still listening...")
                 misses = 0
             continue
         misses = 0
@@ -27,4 +31,4 @@ def run(assistant: Assistant):
 
     assistant.rest_status = "idle"
     bus.publish("status", status="idle")
-    print("🎙️  Voice input stopped (the web UI still works).")
+    log.info("🎙️  Voice input stopped (the web UI still works).")

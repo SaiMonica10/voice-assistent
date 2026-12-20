@@ -71,6 +71,20 @@ python server.py
 Open **http://localhost:8000** for the live UI. Talk to JARVIS, or type in the box.
 Say **"Goodbye JARVIS"** to stop listening, **"Clear memory"** to start a fresh conversation.
 
+JARVIS remembers the conversation across restarts (saved in `data/jarvis.db`) and logs to `logs/jarvis.log` (rotated, with full error details). Both folders are gitignored. `LOG_LEVEL=DEBUG` in `.env` gives more detail.
+
+### Run it in the background (optional, macOS)
+
+```bash
+scripts/jarvis-service.sh install     # starts now, at every login, and again after a crash
+scripts/jarvis-service.sh status      # running? also shows http://localhost:8000/health
+scripts/jarvis-service.sh restart     # after editing .env or pulling new code
+scripts/jarvis-service.sh logs        # follow the log
+scripts/jarvis-service.sh uninstall
+```
+
+Microphone access: macOS may not show its permission prompt for a background service, and voice input then fails (the log says so; the web UI keeps working). Either run `python server.py` once from Terminal and allow the microphone, or set `VOICE_INPUT=false` and use the web UI.
+
 ### 4. Google Calendar (optional — birthdays, meetings, reminders)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Calendar API**.
@@ -88,7 +102,7 @@ The free model costs nothing but OpenRouter limits it per minute and per day (th
 
 - short per-minute limits and brief outages are retried automatically
 - when the daily limit is hit, JARVIS says so and tells you when it resets
-- the startup briefing uses no AI requests at all
+- at startup JARVIS only greets you. Set `BRIEFING_ON_STARTUP=true` to also hear a briefing (no AI requests; top headlines by default, or choose with `BRIEFING_STARTUP_SECTIONS=weather,news,agenda`)
 
 Optional: `LLM_FALLBACK_MODELS` (comma-separated free models) lets OpenRouter switch models when the main one is overloaded.
 
@@ -139,6 +153,15 @@ Connect to the WebSocket `/ws` (with `?token=` when set). You receive `{"type": 
 
 Edit `PERSONALITY` in [core/prompt.py](core/prompt.py). Don't list tools there — the model already sees them.
 
+## 🧪 Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests use fakes for the LLM, Google Calendar, the microphone and the speaker, so they need no API keys or network access and never use your free OpenRouter quota. GitHub Actions runs them on every pull request and on every push to `main` ([.github/workflows/tests.yml](.github/workflows/tests.yml)). When you add a tool, add a test for it under `tests/`.
+
 ## 📁 Project Structure
 
 ```
@@ -152,6 +175,8 @@ voice-assistent/
 │   ├── tools.py           #   @tool registry: schema generation, validation, parallel execution
 │   ├── events.py          #   Thread-safe event bus (status + messages)
 │   ├── prompt.py          #   Personality + live context (date/time, location)
+│   ├── store.py           #   SQLite: conversation history + announced reminders
+│   ├── log.py             #   Logging setup (console + rotating logs/jarvis.log)
 │   └── text.py            #   Cleans replies for speech (no markdown)
 ├── tools/                 # Abilities — add files here
 │   ├── search.py · news.py · weather.py · deals.py · briefing.py
@@ -165,7 +190,10 @@ voice-assistent/
 │   ├── listener.py        # Speech-to-text (Google, free)
 │   ├── speaker.py         # Text-to-speech (ElevenLabs)
 │   └── loop.py            # Microphone channel
-└── frontend/              # Web UI (works on phones)
+├── frontend/              # Web UI (works on phones)
+├── scripts/
+│   └── jarvis-service.sh  # Install/manage the macOS background service
+└── tests/                 # pytest suite (fakes for LLM, calendar, audio)
 ```
 
 ## 🛣️ Roadmap
@@ -174,6 +202,7 @@ voice-assistent/
 - [x] Web search, news, weather, Mac control
 - [x] Google Calendar, proactive reminders, deals, daily briefing
 - [x] Plugin framework, robust free-tier handling, typed input, phone-ready UI
+- [x] Tests + CI, pinned dependencies, logging, state that survives restarts, background service
 - [ ] Phone voice: talk and listen through the phone's mic and speaker
 - [ ] Long-term memory (facts and notes you tell JARVIS)
 - [ ] To-dos and quick reminders · push notifications to the phone
