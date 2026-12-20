@@ -68,7 +68,7 @@ pip install -r requirements.txt
 python server.py
 ```
 
-Open **http://localhost:8000** for the live UI. Talk to JARVIS, or type in the box.
+The first time, open the sign-in link printed in the terminal (or run `python -m core.security`). After that, **http://localhost:8000** opens the live UI. Talk to JARVIS, or type in the box.
 Say **"Goodbye JARVIS"** to stop listening, **"Clear memory"** to start a fresh conversation.
 
 JARVIS remembers the conversation across restarts (saved in `data/jarvis.db`) and logs to `logs/jarvis.log` (rotated, with full error details). Both folders are gitignored. `LOG_LEVEL=DEBUG` in `.env` gives more detail.
@@ -108,14 +108,29 @@ Optional: `LLM_FALLBACK_MODELS` (comma-separated free models) lets OpenRouter sw
 
 ## 📱 Using JARVIS from your phone
 
-The web UI works on a phone browser. To reach it from your phone on the same Wi-Fi:
+The web UI works in iPhone Safari. Every device signs in once (see Security below).
 
-```
-HOST=0.0.0.0
-ACCESS_TOKEN=pick-a-long-random-string
-```
+**Recommended: Tailscale** (free). It works from anywhere, uses HTTPS, and JARVIS never faces the open internet:
 
-Restart, then open `http://<your-mac's-ip>:8000/?token=<ACCESS_TOKEN>` on the phone once (the token is remembered). Use "Add to Home Screen" for an app icon. JARVIS refuses to start with `HOST=0.0.0.0` and no token, because anyone on the network could otherwise control your Mac.
+1. Install Tailscale on the Mac and the iPhone, and sign in to the same account on both.
+2. On the Mac: `tailscale serve --bg 8000`. It prints an address like `https://my-mac.tail1234.ts.net`. Keep `HOST=127.0.0.1`.
+3. Run `scripts/jarvis-service.sh login`, then open your sign-in link on the phone with the Tailscale address in place of `http://localhost:8000`.
+4. In Safari, tap Share → **Add to Home Screen** for an app icon.
+
+If the phone shows "Signed out" straight after signing in, add `ALLOWED_ORIGINS=https://my-mac.tail1234.ts.net` (your address) to `.env` and restart.
+
+**Home Wi-Fi only:** set `HOST=0.0.0.0`, restart, and sign in on the phone at `http://<your-mac's-name-or-ip>:8000/?token=...`. Traffic is unencrypted, so only use this on a network you trust.
+
+## 🔒 Security
+
+- **Sign-in on every device.** Run `scripts/jarvis-service.sh login` (or `python -m core.security`) for your sign-in link and open it once in each browser. JARVIS then keeps an HttpOnly session cookie and removes the token from the address bar. The token is `ACCESS_TOKEN` in `.env`, or a strong one generated into `data/access_token`. **To sign out every device** (for example, if a phone is lost), change or delete it and restart.
+- **Other websites can't reach JARVIS.** WebSocket connections from any other site are refused, even from your own signed-in browser.
+- **Sensitive actions wait for your "yes".** Adding or cancelling calendar events (including sending invites) and opening links run only after you answer yes, by voice or text, within 2 minutes. This is enforced in code, so neither the AI model nor text hidden in a web page can confirm for you. Mark a new tool the same way with `@tool(..., confirm="...")`.
+- **Web content is treated as information, not instructions,** in the AI's rules.
+- **Limits:** 20 messages a minute per connection (`MAX_MESSAGES_PER_MINUTE`) and 2000 characters per message.
+- **Browser hardening:** a strict Content Security Policy, no embedding in other sites, no referrer leaks.
+- **Private files:** the database, logs and token are readable only by your user account. The token is never written to the log.
+- **What leaves your Mac:** your messages go to the AI model on OpenRouter (free providers may log prompts; check your OpenRouter privacy settings), speech goes to Google (speech-to-text) and ElevenLabs (voice), and searches go to DuckDuckGo. Keep FileVault on, because the conversation history on disk is not encrypted.
 
 ## 🧩 Extending JARVIS
 
@@ -177,6 +192,7 @@ voice-assistent/
 │   ├── prompt.py          #   Personality + live context (date/time, location)
 │   ├── store.py           #   SQLite: conversation history + announced reminders
 │   ├── log.py             #   Logging setup (console + rotating logs/jarvis.log)
+│   ├── security.py        #   Sign-in, origin check, rate limits, browser security headers
 │   └── text.py            #   Cleans replies for speech (no markdown)
 ├── tools/                 # Abilities — add files here
 │   ├── search.py · news.py · weather.py · deals.py · briefing.py

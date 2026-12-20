@@ -7,6 +7,7 @@
 #   scripts/jarvis-service.sh restart     # e.g. after editing .env or pulling code
 #   scripts/jarvis-service.sh status      # is it running? (also asks /health)
 #   scripts/jarvis-service.sh logs        # follow the log file
+#   scripts/jarvis-service.sh login       # print the sign-in link for a new browser or phone
 set -euo pipefail
 
 LABEL="com.jarvis.assistant"
@@ -82,5 +83,6 @@ case "${1:-}" in
   restart) restart ;;
   status) status ;;
   logs) tail -f "$PROJECT_DIR/logs/jarvis.log" ;;
-  *) echo "Usage: $0 {install|uninstall|restart|status|logs}"; exit 1 ;;
+  login) cd "$PROJECT_DIR" && "$PYTHON" -m core.security ;;
+  *) echo "Usage: $0 {install|uninstall|restart|status|logs|login}"; exit 1 ;;
 esac

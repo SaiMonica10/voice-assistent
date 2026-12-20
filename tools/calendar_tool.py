@@ -25,7 +25,13 @@ def _describe(ev: dict) -> str:
     return f"{ev['summary']} — {day}" + ("" if ev["is_all_day"] else ev["start"].strftime(", %I:%M %p"))
 
 
-@tool("Add a meeting or event to the user's Google Calendar.", enabled=_configured)
+def _confirm_add(summary: str, start_datetime: str, end_datetime: str, description: str = "",
+                 attendees: str = "") -> str:
+    text = f"add '{summary}' to your calendar from {start_datetime} to {end_datetime}"
+    return text + (f" and send invites to {attendees}" if attendees.strip() else "")
+
+
+@tool("Add a meeting or event to the user's Google Calendar.", enabled=_configured, confirm=_confirm_add)
 def add_calendar_event(
     summary: Annotated[str, "Title of the event."],
     start_datetime: Annotated[str, f"Start, ISO 8601 like '2026-07-10T15:00:00' (timezone {config.TIMEZONE})."],
@@ -68,7 +74,8 @@ def list_upcoming_events(days_ahead: Annotated[int, "How many days ahead to look
     return f"Upcoming events (next {days_ahead} days):\n" + "\n".join(_describe(ev) for ev in events)
 
 
-@tool("Cancel an upcoming calendar event, matched by words in its title.", enabled=_configured)
+@tool("Cancel an upcoming calendar event, matched by words in its title.", enabled=_configured,
+      confirm="cancel your calendar event matching '{event_description}'")
 def delete_calendar_event(event_description: Annotated[str, "Words from the event title, e.g. 'team sync'."]) -> str:
     now = _now()
     needle = event_description.lower().strip()

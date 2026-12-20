@@ -65,8 +65,16 @@ AMBIENT_DURATION = 0.5   # seconds to calibrate microphone noise
 # ─── Web UI / server ──────────────────────────────────────────────────────────
 HOST = os.getenv("HOST", "127.0.0.1")   # set 0.0.0.0 to reach JARVIS from your phone
 PORT = int(os.getenv("PORT", "8000"))
-# Required when HOST isn't local: open the UI once as http://<host>:<port>/?token=<ACCESS_TOKEN>
-ACCESS_TOKEN = os.getenv("ACCESS_TOKEN", "")
+# Every browser signs in once with this token (python -m core.security prints the link).
+# Leave empty to have one generated into ACCESS_TOKEN_PATH.
+ACCESS_TOKEN      = os.getenv("ACCESS_TOKEN", "").strip()
+ACCESS_TOKEN_PATH = os.getenv("ACCESS_TOKEN_PATH", str(BASE_DIR / "data" / "access_token"))
+MAX_MESSAGES_PER_MINUTE = int(os.getenv("MAX_MESSAGES_PER_MINUTE", "20"))   # per connection
+# Extra web addresses allowed to open the UI, if a proxy changes the Host header
+# (e.g. https://my-mac.tail1234.ts.net). Same-address access needs nothing here.
+ALLOWED_ORIGINS = [o.rstrip("/").lower() for o in _list("ALLOWED_ORIGINS")]
+# Sensitive actions (deleting events, opening links...) wait this long for your "yes"
+CONFIRMATION_TIMEOUT_SECONDS = int(os.getenv("CONFIRMATION_TIMEOUT_SECONDS", "120"))
 
 # ─── User preferences ─────────────────────────────────────────────────────────
 DEFAULT_CITY    = os.getenv("DEFAULT_CITY", "Hyderabad")
@@ -100,12 +108,17 @@ def validate_config():
         errors.append("OPENROUTER_API_KEY is missing. Get one at: https://openrouter.ai/keys")
     if VOICE_OUTPUT and not ELEVENLABS_API_KEY:
         errors.append("ELEVENLABS_API_KEY is missing (or set VOICE_OUTPUT=false for text-only replies).")
-    if HOST not in {"127.0.0.1", "localhost", "::1"} and not ACCESS_TOKEN:
+    if ACCESS_TOKEN and len(ACCESS_TOKEN) < 16:
         errors.append(
-            f"HOST={HOST} lets other devices control JARVIS, so ACCESS_TOKEN must be set "
-            "(any long random string)."
+            "ACCESS_TOKEN is too short to be safe (16+ characters). Remove it to have a strong one "
+            "generated, or create one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
         )
 
+    if HOST not in {"127.0.0.1", "localhost", "::1"}:
+        warnings.append(
+            f"HOST={HOST}: JARVIS is reachable from your network over plain HTTP. Fine on your home "
+            "Wi-Fi; for anywhere else use Tailscale (README: 'Using JARVIS from your phone')."
+        )
     if not WEATHER_API_KEY:
         warnings.append("WEATHER_API_KEY not set — weather tool disabled. Free key: openweathermap.org")
     if not os.path.exists(GOOGLE_TOKEN_PATH):

@@ -13,7 +13,7 @@ def test_valid_config_passes(monkeypatch):
 @pytest.mark.parametrize("overrides", [
     {"OPENROUTER_API_KEY": None},
     {"VOICE_OUTPUT": True, "ELEVENLABS_API_KEY": None},
-    {"HOST": "0.0.0.0", "ACCESS_TOKEN": ""},   # exposed to the network without a token
+    {"ACCESS_TOKEN": "short"},   # too easy to guess
 ])
 def test_invalid_config_stops_startup(monkeypatch, overrides):
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "key")
@@ -24,9 +24,9 @@ def test_invalid_config_stops_startup(monkeypatch, overrides):
         config.validate_config()
 
 
-def test_network_host_with_token_is_allowed(monkeypatch):
+def test_network_host_is_allowed_because_sign_in_is_always_required(monkeypatch):
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "key")
     monkeypatch.setattr(config, "VOICE_OUTPUT", False)
     monkeypatch.setattr(config, "HOST", "0.0.0.0")
-    monkeypatch.setattr(config, "ACCESS_TOKEN", "long-random-token")
+    monkeypatch.setattr(config, "ACCESS_TOKEN", "")   # a strong one gets generated
     config.validate_config()

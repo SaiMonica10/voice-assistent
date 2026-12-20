@@ -36,7 +36,7 @@ def open_app(app_name: Annotated[str, "App to open."]) -> str:
     return f"Couldn't find an app called '{app_name}'. Known names: {', '.join(sorted(APP_MAP))}."
 
 
-@tool("Open a website in the default browser.", enabled=_on_mac)
+@tool("Open a website in the default browser.", enabled=_on_mac, confirm="open {url} in your browser")
 def open_url(url: Annotated[str, "URL to open, e.g. 'github.com'."]) -> str:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url

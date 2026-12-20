@@ -12,9 +12,17 @@ break every later request).
 
 History is saved to the store after every completed turn, so JARVIS picks up
 the conversation where it left off after a restart.
+
+Guardrail: tools registered with confirm=... never run on the model's say-so.
+The agent asks the user, and only the user's next message, if it is a plain
+"yes", runs the action (within CONFIRMATION_TIMEOUT_SECONDS). The model can't
+answer for the user, and neither can text inside a web page or search result.
 """
 
 import logging
+import re
+import time
+from dataclasses import dataclass, field
 
 import config
 import tools as tool_plugins
@@ -26,6 +34,31 @@ from core.text import clean_reply
 
 log = logging.getLogger(__name__)
 
+_YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "do it", "go ahead",
+        "yes please", "yes go ahead", "yes do it", "please do", "go for it"}
+_NO = {"no", "nope", "nah", "cancel", "dont", "do not", "no thanks", "never mind", "nevermind", "abort"}
+
+
+def confirmation_answer(text: str) -> str | None:
+    """'yes' or 'no' only for a plain answer; anything else (e.g. 'yes but at 5pm') is None."""
+    words = re.sub(r"[^a-z]+", " ", text.lower().replace("'", "")).split()
+    words = [w for w in words if w != "jarvis"]   # "yes, JARVIS" counts as "yes"
+    t = " ".join(words)
+    if t in _YES:
+        return "yes"
+    if t in _NO:
+        return "no"
+    return None
+
+
+@dataclass
+class PendingAction:
+    calls: list[tuple[str, str, str]]           # (tool name, arguments JSON, what the user was asked)
+    created: float = field(default_factory=time.monotonic)
+
+    def expired(self) -> bool:
+        return time.monotonic() - self.created > config.CONFIRMATION_TIMEOUT_SECONDS
+
 
 class Agent:
     def __init__(self, llm: LLMClient | None = None, store: Store | None = None):
@@ -34,6 +67,7 @@ class Agent:
         self.store = store or get_store()
         # user / assistant / tool messages (no system prompt)
         self.history: list[dict] = self.store.load_history()
+        self.pending: PendingAction | None = None   # waiting for the user's yes/no (never saved)
         names = ", ".join(t.name for t in tools.available()) or "none"
         log.info(f"✅ {config.JARVIS_NAME} brain online: {self.llm.model} via OpenRouter")
         log.info(f"   Tools: {names}")
@@ -42,6 +76,16 @@ class Agent:
             log.info(f"   Restored {turns} earlier turn(s) of conversation")
 
     def respond(self, user_text: str) -> str:
+        pending, self.pending = self.pending, None
+        if pending and not pending.expired():
+            answer = confirmation_answer(user_text)
+            if answer == "yes":
+                return self._finish_turn(user_text, self._run_confirmed(pending))
+            if answer == "no":
+                log.info("🛑 User declined: " + "; ".join(prompt for _, _, prompt in pending.calls))
+                return self._finish_turn(user_text, "Okay, I won't.")
+            # Anything else: the action is dropped and the message is handled normally
+
         turn_start = len(self.history)
         self.history.append({"role": "user", "content": user_text})
         try:
@@ -60,6 +104,7 @@ class Agent:
 
     def reset(self):
         self.history.clear()
+        self.pending = None
         self._save()
         log.info("🧹 Conversation history cleared.")
 
@@ -71,6 +116,17 @@ class Agent:
             log.exception("⚠️  Couldn't save conversation history")
 
     # ─── Internals ────────────────────────────────────────────────────────────
+    def _finish_turn(self, user_text: str, reply: str) -> str:
+        self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": reply}]
+        self._trim_history()
+        self._save()
+        return reply
+
+    def _run_confirmed(self, pending: PendingAction) -> str:
+        log.info("✅ User confirmed: " + "; ".join(prompt for _, _, prompt in pending.calls))
+        results = tools.execute_many([(name, args) for name, args, _ in pending.calls])
+        return clean_reply(" ".join(results)) or "Done."
+
     def _run_turn(self) -> str:
         for step in range(config.MAX_AGENT_STEPS):
             final_step = step == config.MAX_AGENT_STEPS - 1
@@ -89,9 +145,23 @@ class Agent:
                         for c in reply.tool_calls
                     ],
                 })
-                results = tools.execute_many([(c.name, c.arguments) for c in reply.tool_calls])
-                for call, result in zip(reply.tool_calls, results):
-                    self.history.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                prompts = {c.id: tools.confirmation_prompt(c.name, c.arguments) for c in reply.tool_calls}
+                allowed = [c for c in reply.tool_calls if not prompts[c.id]]
+                results = dict(zip(
+                    (c.id for c in allowed),
+                    tools.execute_many([(c.name, c.arguments) for c in allowed]),
+                ))
+                for call in reply.tool_calls:
+                    content = results.get(call.id, "Not done: waiting for the user to confirm.")
+                    self.history.append({"role": "tool", "tool_call_id": call.id, "content": content})
+
+                held = [c for c in reply.tool_calls if prompts[c.id]]
+                if held:
+                    # Stop here and ask; only the user's own "yes" next turn runs these
+                    self.pending = PendingAction([(c.name, c.arguments, prompts[c.id]) for c in held])
+                    question = f"Just to confirm: shall I {' and '.join(prompts[c.id] for c in held)}? Yes or no?"
+                    self.history.append({"role": "assistant", "content": question})
+                    return question
                 continue
 
             text = clean_reply(reply.content)

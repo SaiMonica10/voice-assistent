@@ -16,21 +16,17 @@ const form = document.getElementById("chat-form");
 const input = document.getElementById("chat-text");
 const sendButton = document.getElementById("chat-send");
 
-// Access token (needed when JARVIS is reachable from other devices):
-// open the page once as /?token=XYZ, it is remembered on this device.
-const urlToken = new URLSearchParams(location.search).get("token");
-if (urlToken) {
-    localStorage.setItem("jarvis-token", urlToken);
-    history.replaceState(null, "", location.pathname);
-}
-const token = localStorage.getItem("jarvis-token") || "";
+// Sign-in is a session cookie the server sets when you open your sign-in link
+// (python -m core.security). JavaScript can't read it, and it is sent with the
+// WebSocket automatically. Old versions kept the token here; remove it.
+localStorage.removeItem("jarvis-token");
 
 let ws = null;
 let retryDelay = 1000;
 
 function connect() {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+    ws = new WebSocket(`${scheme}://${location.host}/ws`);
 
     ws.onopen = () => {
         retryDelay = 1000;
@@ -47,8 +43,8 @@ function connect() {
     ws.onclose = (event) => {
         setInputEnabled(false);
         updateState("idle");
-        if (event.code === 4401) {
-            statusText.textContent = "Access denied: open this page with ?token=YOUR_TOKEN";
+        if (event.code === 4401 || event.code === 4403) {
+            statusText.textContent = "Signed out: open your sign-in link (python -m core.security)";
             return;
         }
         statusText.textContent = "Offline. Reconnecting...";

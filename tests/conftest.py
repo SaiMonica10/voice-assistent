@@ -13,7 +13,8 @@ os.environ.update({
     "VOICE_OUTPUT": "false",
     "BRIEFING_ON_STARTUP": "false",
     "HOST": "127.0.0.1",
-    "ACCESS_TOKEN": "",
+    "ACCESS_TOKEN": "test-token-0123456789abcdef",
+    "ACCESS_TOKEN_PATH": "/nonexistent/access_token",
     "TIMEZONE": "Asia/Kolkata",
     "LLM_FALLBACK_MODELS": "",
     "GOOGLE_TOKEN_PATH": "/nonexistent/token.json",
@@ -24,7 +25,7 @@ os.environ.update({
 import pytest  # noqa: E402
 
 import tools as tool_plugins  # noqa: E402
-from core import store, tools  # noqa: E402
+from core import security, store, tools  # noqa: E402
 from core.llm import LLMReply, ToolCall  # noqa: E402
 
 
@@ -33,6 +34,12 @@ def isolated_registry(monkeypatch):
     """Each test starts with an empty tool registry; real tool plugins are never loaded."""
     monkeypatch.setattr(tools, "_registry", {})
     monkeypatch.setattr(tool_plugins, "load_all", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def fresh_token(monkeypatch):
+    """The cached access token is re-read in every test."""
+    monkeypatch.setattr(security, "_token", None)
 
 
 @pytest.fixture(autouse=True)

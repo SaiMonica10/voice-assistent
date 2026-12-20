@@ -17,6 +17,11 @@ The schema the LLM sees is generated from the function signature:
   • str / int / float / bool become JSON types; Literal["a", "b"] becomes an enum
   • Annotated[type, "text"] gives the parameter its description
   • enabled=<callable> hides the tool when it can't work (missing key, wrong OS)
+  • confirm="delete '{title}'" (or a function of the arguments returning that
+    text) makes the tool wait for the user's "yes" before it runs. Use it for
+    anything that changes or deletes data, contacts other people, or opens
+    something outside JARVIS. Enforced by the agent, not by the prompt, so the
+    model and text inside web pages can't skip it.
 
 A tool returns a string for the LLM to read. It may raise: the error is
 caught and reported to the LLM instead of crashing the conversation.
@@ -46,6 +51,7 @@ class Tool:
     parameters: dict              # JSON schema for the arguments
     arg_types: dict[str, type]    # Python type per argument, for coercion
     enabled: Callable[[], bool]
+    confirm: str | Callable[..., str] | None = None   # what the user is asked to approve
 
     def schema(self) -> dict:
         return {
@@ -58,10 +64,12 @@ _registry: dict[str, Tool] = {}
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tool")
 
 
-def tool(description: str, *, name: str | None = None, enabled: Callable[[], bool] | None = None):
+def tool(description: str, *, name: str | None = None, enabled: Callable[[], bool] | None = None,
+         confirm: str | Callable[..., str] | None = None):
     """Register a function as a tool the LLM can call. The function itself is returned unchanged."""
     def register(func: Callable[..., str]) -> Callable[..., str]:
         spec = _build_tool(func, name or func.__name__, description, enabled or (lambda: True))
+        spec.confirm = confirm
         existing = _registry.get(spec.name)
         if existing and existing.func is not func:
             raise ValueError(f"Two tools are named '{spec.name}'. Tool names must be unique.")
@@ -99,23 +107,38 @@ def execute_many(calls: list[tuple[str, str | dict]]) -> list[str]:
     return results
 
 
+def confirmation_prompt(name: str, raw_args: str | dict | None) -> str | None:
+    """If this call must be approved by the user first, what to ask them; else None.
+    Calls with invalid arguments return None: execute() reports the error instead."""
+    spec = _registry.get(name)
+    if spec is None or spec.confirm is None or not _is_enabled(spec):
+        return None
+    kwargs = _parse_args(spec, raw_args)
+    if isinstance(kwargs, str):
+        return None
+    try:
+        if callable(spec.confirm):
+            return spec.confirm(**kwargs)
+        return spec.confirm.format_map(_Blank(kwargs))
+    except Exception:
+        # Never let a broken prompt template turn into "run without asking"
+        return f"run {name} with {kwargs}"
+
+
+class _Blank(dict):
+    def __missing__(self, key):
+        return ""
+
+
 def execute(name: str, raw_args: str | dict | None) -> str:
     """Validate arguments, run one tool, and always return a string."""
     spec = _registry.get(name)
     if spec is None or not _is_enabled(spec):
         return f"Tool '{name}' is not available."
 
-    try:
-        args = json.loads(raw_args) if isinstance(raw_args, str) and raw_args.strip() else (raw_args or {})
-    except json.JSONDecodeError:
-        return f"Arguments for '{name}' were not valid JSON: {raw_args!r}. Call it again with valid JSON."
-    if not isinstance(args, dict):
-        return f"Arguments for '{name}' must be a JSON object."
-
-    try:
-        kwargs = _coerce_args(spec, args)
-    except ValueError as e:
-        return f"Bad arguments for '{name}': {e}"
+    kwargs = _parse_args(spec, raw_args)
+    if isinstance(kwargs, str):
+        return kwargs
 
     log.info(f"  🔧 {name}({kwargs})")
     try:
@@ -131,6 +154,21 @@ def execute(name: str, raw_args: str | dict | None) -> str:
 
 
 # ─── Internals ────────────────────────────────────────────────────────────────
+def _parse_args(spec: Tool, raw_args: str | dict | None) -> dict | str:
+    """Validated keyword arguments, or an error message for the LLM."""
+    name = spec.name
+    try:
+        args = json.loads(raw_args) if isinstance(raw_args, str) and raw_args.strip() else (raw_args or {})
+    except json.JSONDecodeError:
+        return f"Arguments for '{name}' were not valid JSON: {raw_args!r}. Call it again with valid JSON."
+    if not isinstance(args, dict):
+        return f"Arguments for '{name}' must be a JSON object."
+    try:
+        return _coerce_args(spec, args)
+    except ValueError as e:
+        return f"Bad arguments for '{name}': {e}"
+
+
 def _build_tool(func, name, description, enabled) -> Tool:
     hints = typing.get_type_hints(func, include_extras=True)
     properties, required, arg_types = {}, [], {}
